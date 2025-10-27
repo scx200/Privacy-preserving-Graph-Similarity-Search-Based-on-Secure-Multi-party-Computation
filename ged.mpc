@@ -1,0 +1,755 @@
+from Compiler.types import *
+from Compiler.testdata1.main import *
+
+## Encode and encrypt data 
+data_encode()
+
+
+## The following is query phase(storage,filter, verification)
+
+## 1.Storage:
+
+## 1.a Storage for query graph
+DB = open("./Compiler/testdata1/Database.txt","r")
+Q = open("./Compiler/testdata1/enc_query.txt","r")
+
+class mpc_query:
+	
+	def __init__(self,vn,d,gamma,vt,et,choice = 0):
+		self.vn = regint(vn)
+		self.d = regint(d)
+		self.vt = regint(vt)	##vt/et = realbits + 1
+		self.et = regint(et)
+		self.vid = sbit.Matrix(vn,vn+1)
+		self.vtype = sbit.Matrix(vn,vt)
+		self.nid = sbit.Matrix(vn*d,vn+1)
+		self.etype = sbit.Matrix(vn*d,et)
+		self.isvisited = cbit.Array(vn)
+		self.gamma = regint(gamma)
+		self.choice = cbit(choice)
+		self.cntv = sint.Array(vt)
+		self.cnte = sint.Array(et)
+		
+	def load_data(self,vid,vtype,nid,etype):
+		@for_range_opt(self.vn)
+		def _(i):
+			@for_range_opt(self.vn+1)
+			def _(j):
+				self.vid[i][j] = vid[i][j]
+			@for_range_opt(self.vt)
+			def _(j):
+				self.vtype[i][j] = vtype[i][j]
+		@for_range_opt(self.vn*self.d)
+		def _(i):
+			@for_range_opt(self.vn+1)
+			def _(j):
+				self.nid[i][j] = nid[i][j]
+			@for_range_opt(self.et)
+			def _(j):
+				self.etype[i][j] = etype[i][j]
+	
+	def print_graph(self):
+		@for_range_opt(self.vn)
+		def _(i):
+			self.vid[i].print_reveal_nested()
+		print_ln("vtype = ")
+		@for_range_opt(self.vn)
+		def _(i):
+			self.vtype[i].print_reveal_nested()
+		print_ln("nid = ")
+		@for_range_opt(self.vn*self.d)
+		def _(i):
+			self.nid[i].print_reveal_nested()
+		print_ln("etype = ")
+		@for_range_opt(self.vn*self.d)
+		def _(i):
+			self.etype[i].print_reveal_nested()
+			
+	def precompute(self):
+		@for_range_opt(self.vt)
+		def _(i):
+			self.cntv[i] = 0
+			
+		@for_range_opt(self.et)
+		def _(i):
+			self.cnte[i] = 0
+			
+		@for_range_opt(self.vn)
+		def _(i):
+			@for_range_opt(self.vt)
+			def _(j):
+				self.cntv[j] += sint(self.vtype[i][j])
+				
+		@for_range_opt(self.vn * self.d)
+		def _(i):
+			@for_range_opt(self.et)
+			def _(j):
+				self.cnte[j] += sint(self.etype[i][j])
+				
+		@for_range_opt(self.et)
+		def _(j):
+			self.cnte[j] /= 2
+		
+		
+class mpc_data:
+	def __init__(self,et,vt,vn,vid,vtype,E,nid,etype,gid):
+		self.vn = regint(vn)
+		self.et = regint(et)
+		self.vt = regint(vt)
+		self.vid = vid
+		self.vtype = vtype
+		self.E = E
+		self.degree = regint.Array(vn)
+		self.nid = nid
+		self.etype = etype
+		self.gid = regint(gid)
+		self.isvisited = cbit.Array(vn)
+		@for_range_opt(vn)
+		def _(i):
+			self.degree[i] = self.E[i+1]-self.E[i]
+		self.cntv = sint.Array(vt)
+		self.cnte = sint.Array(et)
+		
+	def print_graph(self):
+		print_ln("gid = %s",self.gid)
+		print_ln("vid = ")
+		@for_range_opt(self.vn)
+		def _(i):
+			self.vid[i].print_reveal_nested()
+		print_ln("vtype = ")
+		@for_range_opt(self.vn)
+		def _(i):
+			self.vtype[i].print_reveal_nested()
+						
+			
+		print_ln("E = %s",self.E)
+		print_ln("degree = %s",self.degree)
+		print_ln("nid = ")
+		@for_range_opt(self.E[-1])
+		def _(i):
+			self.nid[i].print_reveal_nested()
+		print_ln("etype = ")
+		@for_range_opt(self.E[-1])
+		def _(i):
+			self.etype[i].print_reveal_nested()
+			
+	def precompute(self):
+		@for_range_opt(self.vt)
+		def _(i):
+			self.cntv[i] = 0
+		
+		@for_range_opt(self.et)
+		def _(i):
+			self.cnte[i] = 0
+
+		@for_range_opt(self.vn)
+		def _(i):
+			@for_range_opt(self.vt)
+			def _(j):
+				self.cntv[j] += sint(self.vtype[i][j])
+				
+		@for_range_opt(self.E[-1])
+		def _(i):
+			@for_range_opt(self.et)
+			def _(j):
+				self.cnte[j] += sint(self.etype[i][j])
+		
+		@for_range_opt(self.et)
+		def _(j):
+			self.cnte[j] /= 2
+		
+		
+class Queue:
+	def __init__(self,row_size,colomn_size):
+		self.row_size = cint(row_size)
+		self.colomn_size = cint(colomn_size)
+		self.mapping = regint.Matrix(row_size,colomn_size)
+		self.now_depth = regint.Array(row_size)
+		self.mcf = sint.Array(row_size)
+		self.head = cint(0)
+		self.tail = cint(0)
+		self.total_n = cint(0)
+		
+	def append(self,f,i,mcf):
+		@for_range_opt(self.colomn_size)
+		def _(i):
+			self.mapping[self.tail][i] = f[i]
+		self.now_depth[self.tail] = i
+		self.mcf[self.tail] = mcf
+		self.tail.update(self.tail+1)
+			
+			
+	def pop(self,colomn_size):
+		f = regint.Array(colomn_size)
+		@for_range_opt(self.colomn_size)
+		def _(j):
+			f[j] = self.mapping[self.tail-1][j]
+		i = self.now_depth[self.tail-1]
+		mcf = self.mcf[self.tail-1]
+		self.tail.update(self.tail-1)
+		self.total_n.update(self.total_n+1)
+		return f,i,mcf
+			
+	def notempty(self):
+		ret = cbit(1)
+		@if_(self.head == self.tail)
+		def _():	
+			ret.update(0)
+		return ret
+	
+	def print_queue(self):
+		print_ln("mapping = ")
+		@for_range_opt(self.row_size)
+		def _(i):
+			print_ln("%s",self.mapping[i].reveal())
+			
+		print_ln("depth = %s",self.now_depth)
+		
+		print_ln("mcf = %s",self.mcf.reveal())
+		
+		print_ln("head = %s , tail = %s",self.head,self.tail)
+		
+		
+class llist:
+	def __init__(self,size):
+		self.list = regint.Array(size,0)
+		self.length = regint(0)
+		self.eeta = sbit(0)
+		self.c1 = sint(0)
+		self.c2 = sint(0)
+		self.ce = sint(0)
+		self.bv = sint(0)
+		self.bu = sint(0)
+		self.i = sbit(0)
+		self.t = sbit(0)
+		self.diff_e = sint(0)
+		self.diff_v = sint(0)
+		self.lvtotal_qh = sint(0)
+		self.lvtotal_gf = sint(0)
+		self.letotal_qh = sint(0)
+		self.letotal_gf = sint(0)
+	
+	def append(self,a):
+		self.list[self.length] = a
+		self.length.update(self.length+1)
+		
+def read_query(Q):
+	t = Q.readline().split()
+	vn = int(t[0])
+	d = int(t[1])
+	gamma = int(t[2])
+	choice = int(t[3])
+	vt = int(t[4])
+	et = int(t[5])
+	vid = sbit.Matrix(vn,vn+1)
+	vtype = sbit.Matrix(vn,vt)
+	nid = sbit.Matrix(vn*d,vn+1)
+	etype = sbit.Matrix(vn*d,et)
+	q = mpc_query(vn,d,gamma,vt,et,choice)
+	for i in range(vn):
+		line = (Q.readline()).split()				#vid
+		for vid_j in range(vn+1):
+			vid[i][vid_j] = int(line[vid_j])
+		line = (Q.readline()).split()				#vtype
+		for vt_j in range(vt):
+			vtype[i][vt_j] = int(line[vt_j])
+		for d_j in range(d):					#degree
+			line = (Q.readline()).split()			#nid
+			for nid_j in range(vn+1):
+				nid[i*d+d_j][nid_j] = int(line[nid_j])
+			line = (Q.readline()).split()			#etype
+			for et_j in range(et):
+				etype[i*d+d_j][et_j] = int(line[et_j])
+	q.load_data(vid,vtype,nid,etype)
+	return q,vn
+		
+def read_graph(G,vt,et):
+	t = G.readline().split()
+	vn = int(t[0])
+	gid = int(t[1])
+	degree = int(t[2])
+	vid = sbit.Matrix(vn,vn+1)
+	vtype = sbit.Matrix(vn,vt)
+	nid = sbit.Matrix(degree,vn+1)
+	etype = sbit.Matrix(degree,et)
+	E = regint.Array(vn+1) ## Ei表示第i个顶点的边信息的开始下标
+	for i in range(vn):
+		t = G.readline().split()
+		for j in range(vn+1):
+			vid[i][j] = int(t[j])
+		t = G.readline().split()
+		for j in range(vt):
+			vtype[i][j] = int(t[j])
+		d = int(G.readline().split()[0])
+		for j in range(d):
+			t = G.readline().split()
+			for k in range(vn+1):
+				nid[E[i]+j][k] = int(t[k])
+			t = G.readline().split()
+			for k in range(et):
+				etype[E[i]+j][k] = int(t[k])
+		E[i+1] = E[i] + d
+	graph = mpc_data(et,vt,vn,vid,vtype,E,nid,etype,gid)
+	return graph,vn
+
+def secmax(A,B,s1,s2):
+	m = sint(s1)
+	n = sint(s2)
+	@for_range_opt(s1)
+	def _(i):
+		m.update(m - sint(A[i][-1]))
+	@for_range_opt(s2)
+	def _(i):
+		n.update(n - sint(B[i][-1]))
+	max = m + (m.less_than(n)) * (n-m)
+	return max
+
+def secsame(A,B,s1,s2,len):
+	sum = sint(0)
+	m = sint(0)
+	n = sint(0)
+	@for_range_opt(len-1)
+	def _(i):
+		m.update(0)
+		n.update(0)
+		@for_range_opt(s1)
+		def _(j):
+			m.update(m + sint(A[j][i]))
+		@for_range_opt(s2)
+		def _(j):
+			n.update(n + sint(B[j][i]))
+		min = n + (m.less_than(n))*(m-n)
+		sum.update(sum + min)
+	return sum	
+	
+def filter(g,q):
+	ret = regint(0)
+	maxv = secmax(g.vtype,q.vtype,g.vn,q.vn)
+	samev = secsame(g.vtype,q.vtype,g.vn,q.vn,q.vt)
+	maxe = secmax(g.etype,q.etype,g.E[-1],q.vn*q.d) / 2
+	samee = secsame(g.etype,q.etype,g.E[-1],q.vn*q.d,q.et) / 2
+	diff = sint(maxv - samev + maxe - samee)
+	@if_(diff.less_equal(q.gamma).reveal())
+	def _():
+		ret.update(1)
+	return ret,diff
+
+def verify(g,q,qvn,gvn,vt,et,ret,diff):
+	row_size = gvn * qvn
+	
+	colomn_size = 2 * qvn
+	
+	##initializing visiting status
+	@for_range_opt(q.vn)
+	def _(i):
+		q.isvisited[i] = 0
+	@for_range_opt(g.vn)
+	def _(i):
+		g.isvisited[i] = 0
+	
+	Q = Queue(row_size,colomn_size)
+	f0 = regint.Array(colomn_size,0)
+	Q.append(f0,0,0)
+	
+	f1 = regint.Array(colomn_size)
+	f1[0] = 0
+	f1[1] = 5
+	#Q.append(f1,1,0)
+	
+	f2 = regint.Array(colomn_size)
+	f2[0] = 0
+	f2[1] = 5
+	f2[2] = 1
+	f2[3] = 15
+	#Q.append(f2,2,0)
+	
+	#f3 = regint.Array(colomn_size)
+	#f3[0] = 0
+	#f3[1] = 5
+	#f3[2] = 1
+	#f3[3] = 15
+	#f3[4] = 2
+	#f3[5] = 1
+	#Q.append(f3,3,0)
+	
+	cntv_gf = sint.Array(vt)
+	cntv_qh = sint.Array(vt)
+	cnte_gf = sint.Array(et)
+	cnte_qh = sint.Array(et)
+	unmapped_g = llist(gvn)
+	@while_do(lambda : Q.notempty())
+	def _():
+		#print_ln("%s Nodes Been Searched",Q.total_n)
+		f, i , mcf = Q.pop(colomn_size)
+		#print_ln("f = %s\n i = %s , mcf = %s",f,i,mcf.reveal())
+		
+		unmapped_g.length.update(0)
+		unmapped_g.c1.update(0)
+		unmapped_g.c2.update(0)
+		unmapped_g.ce.update(0)
+		unmapped_g.bv.update(0)
+		unmapped_g.bu.update(0)
+		
+		@for_range_opt(g.vt)
+		def _(j):
+			cntv_qh[j] = 0
+			cntv_gf[j] = 0
+		
+		@for_range_opt(g.et)
+		def _(j):
+			cnte_qh[j] = 0
+			cnte_gf[j] = 0
+		
+		##initialize visited status
+		@for_range_opt(g.vn)
+		def _(j):
+			g.isvisited[j] = 0
+			unmapped_g.list[j] = 0
+			
+		@for_range_opt(start = 0 , stop = i)
+		def _(j):
+			g.isvisited[f[2*j+1]] = 1
+			
+		@for_range_opt(g.vn)
+		def _(j):
+			@if_(1-g.isvisited[j])
+			def _():
+				unmapped_g.append(j)
+					
+		#print_ln("unmapped_g = %s",unmapped_g.list)
+		
+		## += gf
+		@for_range_opt(i)
+		def _(j):
+			idx1 = f[2*j+1]
+			
+			## cntv += gf
+			@for_range_opt(g.vt)
+			def _(k):
+				cntv_gf[k] = cntv_gf[k] + sint(g.vtype[idx1][k])
+			
+			
+			## cnte += gf
+			@for_range_opt(start = j + 1, stop = i)
+			def _(k):
+				idx2 = f[2*k+1]
+				##print_ln("point %s lb = %s ",idx2,g.vid[idx2].reveal())
+				
+				@for_range_opt(g.degree[idx1])
+				def _(l):
+					unmapped_g.eeta.update(0)
+					nbidx = g.E[idx1] + l
+					##print_ln("nb = %s",g.nid[nbidx].reveal())
+					@for_range_opt(g.vn + 1)
+					def _(m):
+						t = g.vid[idx2][m].bit_and(g.nid[nbidx][m])
+						unmapped_g.eeta.update(unmapped_g.eeta + t)		
+				
+					@for_range_opt(g.et)
+					def _(m):
+						cnte_gf[m] = cnte_gf[m] + sint(unmapped_g.eeta.bit_and(g.etype[nbidx][m]))
+		
+		## total - mapped
+		@for_range_opt(g.vt)
+		def _(j):
+			cntv_gf[j] = g.cntv[j] - cntv_gf[j] 
+		
+		@for_range_opt(g.et)
+		def _(j):
+			cnte_gf[j] = g.cnte[j] - cnte_gf[j]
+		
+		#print_ln("cntv_gf = %s\ncnte_gf = %s",cntv_gf.reveal(),cnte_gf.reveal())
+			
+		## -= qh
+		@for_range_opt(start = 0 , stop = i+1)
+		def _(j):
+			## cntv -= qh
+			@for_range_opt(q.vt)
+			def _(k):
+				cntv_qh[k] = cntv_qh[k] + sint(q.vtype[j][k])
+				
+			## cnte -= qh
+			@for_range_opt(start = j+1,stop = i+1)
+			def _(k):
+				@for_range_opt(q.d)
+				def _(l):
+					nbidx = j * q.d + l
+					unmapped_g.eeta.update(0)
+					@for_range_opt(q.vn+1)
+					def _(m):
+						t = q.vid[k][m].bit_and(q.nid[nbidx][m])
+						unmapped_g.eeta.update(unmapped_g.eeta + t)
+					
+					@for_range_opt(q.et)
+					def _(m):
+						cnte_qh[m] = cnte_qh[m] + sint(unmapped_g.eeta.bit_and(q.etype[nbidx][m]))
+		
+		## total - mapped 
+		@for_range_opt(q.vt)
+		def _(j):
+			cntv_qh[j] = q.cntv[j] - cntv_qh[j]
+		
+		@for_range_opt(q.et)
+		def _(j):
+			cnte_qh[j] = q.cnte[j] - cnte_qh[j]
+		
+		
+		
+		#print_ln("cntv_qh = %s\ncnte_qh = %s",cntv_qh.reveal(),cnte_qh.reveal())
+		
+		## compute bridge numbers in qf
+		
+		matid_v = sbit.Array(qvn)
+		mattype_v = sbit.Matrix(qvn,et)
+		@for_range_opt(qvn)
+		def _(j):
+			matid_v[j] = 0
+			@for_range_opt(et)
+			def _(k):
+				mattype_v[j][k] = 0
+				
+		q_bridge = sint.Array(vt)
+		@for_range_opt(vt)
+		def _(j):
+			q_bridge[j] = 0
+			
+		@for_range_opt(start = 0 , stop = i)
+		def _(j):
+			@for_range_opt(q.d)
+			def _(k):
+				nbidx = i * q.d + k
+				unmapped_g.eeta.update(0)
+				@for_range_opt(q.vn+1)
+				def _(m):
+					t = q.vid[j][m].bit_and(q.nid[nbidx][m])
+					unmapped_g.eeta.update(unmapped_g.eeta + t)
+					
+				matid_v[j] = matid_v[j] + unmapped_g.eeta
+				unmapped_g.bv.update(unmapped_g.bv + sint(unmapped_g.eeta))
+					
+				@for_range_opt(q.et)
+				def _(m):
+					q_bridge[m] = q_bridge[m] + sint(unmapped_g.eeta.bit_and(q.etype[nbidx][m]))
+					mattype_v[j][m] = mattype_v[j][m] + unmapped_g.eeta.bit_and(q.etype[nbidx][m])
+		
+		#print_ln("cntv = %s",cntv.reveal())
+		#print_ln("cnte = %s",cnte.reveal())
+		#print_ln("q_bridge = %s,total = %s",q_bridge.reveal(),unmapped_g.bv.reveal())
+		#print_ln("matid_v = %s",matid_v.reveal())
+		#@for_range_opt(start = 0 , stop = i)
+		#def _(j):
+		#	print_ln("mattype[%s] = %s",j,mattype_v[j].reveal())
+		
+		
+		diff_v = sint(0)
+		diff_e = sint(0)
+		
+		##compute lower bound for each unmapped vertex
+		@for_range_opt(unmapped_g.length)
+		def _(j):
+			u = unmapped_g.list[j]
+			#print_ln("u = %s",u)
+			
+			##label of u
+			lu = sbit.Array(vt)
+			@for_range_opt(vt)
+			def _(k):
+				lu[k] = g.vtype[u][k]
+				
+			unmapped_g.bu.update(0)
+			h = regint.Array(colomn_size)
+			@for_range_opt(colomn_size)
+			def _(k):
+				h[k] = f[k]
+			h[2*i] = i
+			h[2*i+1] = u
+			
+			
+			##count bu and g_bridge
+			matid_u = sbit.Array(qvn)
+			mattype_u = sbit.Matrix(qvn,et)
+			@for_range_opt(qvn)
+			def _(k):
+				matid_u[k] = 0
+				@for_range_opt(et)
+				def _(l):
+					mattype_u[k][l] = 0
+			
+			
+			g_bridge = sint.Array(vt)
+			@for_range_opt(vt)
+			def _(k):
+				g_bridge[k] = 0
+			
+			@for_range_opt(i)
+			def _(k):
+				id = f[2*k + 1]
+				#print_ln("k = %s , id = %s",k,id)
+				@for_range_opt(g.degree[id])
+				def _(l):
+					unmapped_g.eeta.update(0)
+					nbidx = g.E[id] + l
+					@for_range_opt(g.vn+1)
+					def _(m):
+						t = g.vid[u][m].bit_and(g.nid[nbidx][m])
+						unmapped_g.eeta.update(unmapped_g.eeta + t)
+					
+					matid_u[k] = matid_u[k] + unmapped_g.eeta
+					unmapped_g.bu.update(unmapped_g.bu + sint(unmapped_g.eeta))
+					
+					@for_range_opt(g.et)
+					def _(m):
+						g_bridge[m] = g_bridge[m] + sint(unmapped_g.eeta.bit_and(g.etype[nbidx][m]))
+						mattype_u[k][m] = mattype_u[k][m] + unmapped_g.eeta.bit_and(g.etype[nbidx][m])
+			
+				#print_ln("matid_u = %s",matid_u.reveal())
+			
+			#print_ln("g_bridge = %s,total = %s",g_bridge.reveal(),unmapped_g.bu.reveal())
+			#print_ln("matid_u = %s\n",matid_u.reveal())
+			#@for_range_opt(start = 0 , stop = i)
+			#def _(j):
+			#	print_ln("mattype_u[%s] = %s",j,mattype_u[j].reveal())
+			
+			## test if vertex label is the same
+			unmapped_g.i.update(0)
+			@for_range_opt(vt)
+			def _(k):
+				t = g.vtype[u][k].bit_and(q.vtype[i][k])
+				unmapped_g.i.update(unmapped_g.i + t)
+			unmapped_g.i.update(1-unmapped_g.i)
+				
+			## test if two bridge lable is the same
+			
+			unmapped_g.c1.update(0)
+			unmapped_g.c2.update(0)
+			
+			#print_ln("matid_v = %s\nmatid_u = %s",matid_v.reveal(),matid_u.reveal())
+			@for_range_opt(i)
+			def _(k):
+				##test if (v',u') is in f
+				unmapped_g.eeta.update(matid_v[k].bit_and(matid_u[k]))
+				
+				##test if label is matched
+				unmapped_g.t.update(0)
+				@for_range_opt(et)
+				def _(l):
+					unmapped_g.t.update(unmapped_g.t + mattype_v[k][l].bit_and(mattype_u[k][l]))
+					
+				unmapped_g.c2.update(unmapped_g.c2 + sint(unmapped_g.eeta.bit_and(unmapped_g.t)))
+				unmapped_g.c1.update(unmapped_g.c1 + sint(unmapped_g.eeta.bit_and(1 - unmapped_g.t)))
+			
+			
+			## compute mch
+			mch = sint(0)
+			mch = mcf + sint(unmapped_g.i) + unmapped_g.bv + unmapped_g.bu - unmapped_g.c1 - 2 * unmapped_g.c2
+			#print_ln("mcf = %s , ei = %s , bv = %s bu = %s, c1 = %s , c2 = %s",mcf.reveal(),unmapped_g.i.reveal(),unmapped_g.bv.reveal(),unmapped_g.bu.reveal(),unmapped_g.c1.reveal(),unmapped_g.c2.reveal())
+			#print_ln("mch = %s",mch.reveal())
+			
+			## compute the differences(vertex and edge)
+			
+			diff_v.update(0)
+			diff_e.update(0)
+			
+			@for_range_opt(vt-1)
+			def _(k):
+				unmapped_g.lvtotal_qh += cntv_qh[k]
+				unmapped_g.lvtotal_gf += cntv_gf[k]
+			
+			@for_range_opt(et-1)
+			def _(k):
+				unmapped_g.letotal_qh += cnte_qh[k]
+				unmapped_g.letotal_gf += cnte_gf[k]
+			
+			diff_v.update(diff_v + (unmapped_g.lvtotal_qh.less_than(unmapped_g.lvtotal_gf-1)).if_else(unmapped_g.lvtotal_gf-1,unmapped_g.lvtotal_qh))
+			
+			temp = sint(0)
+			temp.update(0)
+			@for_range_opt(vt-1)
+			def _(k):
+				diff_v.update(diff_v - (cntv_qh[k].less_than(cntv_gf[k])).if_else(cntv_qh[k],cntv_gf[k]))
+				temp.update(temp + sint(lu[k]) * (cntv_gf[k] - cntv_qh[k]))
+			diff_v.update(diff_v + temp.less_equal(0))
+				
+				
+			#print_ln("diff_v = %s",diff_v.reveal())
+				
+			##compute ce
+			unmapped_g.ce.update(0)
+			
+			@for_range_opt(et-1)
+			def _(k):
+				unmapped_g.ce.update(unmapped_g.ce - (cnte_gf[k] - cnte_qh[k]).less_than(0).if_else(-g_bridge[k],(cnte_gf[k] - cnte_qh[k]-g_bridge[k]).less_than(0).if_else(cnte_gf[k]-cnte_qh[k]-g_bridge[k],0)))
+				
+			##compute edge difference
+			
+			diff_e.update(0)
+			
+			diff_e.update(diff_e + (unmapped_g.letotal_qh.less_than(unmapped_g.letotal_gf - unmapped_g.bu)).if_else(unmapped_g.letotal_gf - unmapped_g.bu,unmapped_g.letotal_qh))
+			
+			#print_ln("letotal_gf = %s letotal_qh = %s",unmapped_g.letotal_gf.reveal(),unmapped_g.letotal_qh.reveal())
+			#print_ln("cnte_gf = %s , cnte_qh = %s",cnte_gf.reveal(),cnte_qh.reveal())
+			#print_ln("diff_e = %s",diff_e.reveal())
+			@for_range_opt(et-1)
+			def _(k):
+				diff_e.update(diff_e - (cnte_qh[k].less_than(cnte_gf[k]).if_else(cnte_qh[k],cnte_gf[k])))
+			
+			diff_e.update(diff_e + unmapped_g.ce)
+			
+			#print_ln("ce = %s",unmapped_g.ce.reveal())
+			
+			#print_ln("diff_e = %s",diff_e.reveal())
+			
+			lbh = sint(0)
+			lbh.update(mch + diff_v + diff_e)
+			#print_ln("lbh = %s",lbh.reveal())
+			
+			@if_(lbh.less_equal(q.gamma).reveal())
+			def _():
+				@if_e(i+1 == qvn)
+				def _():
+					ret.update(1)
+					diff.update(lbh)
+					print_ln("Succeed!")
+
+				@else_
+				def _():
+					Q.append(h,i+1,mch)
+		
+			@if_((ret.equal(1)).reveal())
+			def _():
+				Q.tail.update(Q.head)
+		
+
+def search(G,q,qvn):
+	t = G.readline().split()
+	g_num = int(t[0])
+	print_ln("gnum = %s",g_num)
+	et = int(t[1])
+	vt = int(t[2])
+	
+	
+	
+	
+	for i in range(g_num):
+		g,gvn = read_graph(G,vt,et)
+		ret1,diff = filter(g,q)
+		print_ln("graph %s ret = %s ,diff = %s",g.gid,ret1,diff.reveal())
+		@if_(ret1 == 1)
+		def _():
+			ret2 = sbit(0)
+			diff2 = sint(0)
+			q.precompute()
+			g.precompute()
+			verify(g,q,qvn,gvn,vt,et,ret2,diff2)
+			print_ln("ret2 = %s,diff2 = %s",ret2.reveal(),diff2.reveal())
+	
+	
+	
+	
+	
+q,qvn = read_query(Q)	
+search(DB,q,qvn)
+		
+		
+			
+		
